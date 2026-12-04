@@ -8,6 +8,7 @@ const { execFile } = require('child_process');
 const DIR = process.env.BACKUP_DIR || path.join(__dirname, 'backups');
 const KEEP = Math.max(1, Number(process.env.BACKUP_KEEP) || 10);
 const NAME_RE = /^[A-Za-z0-9._-]+\.json\.gz$/;
+const HOST_SLOT = process.env.HOST_SLOT || 'mp_hostsave';     // nama slot simpan game host (untuk file ekspor game "mdz-world-backup")
 
 const run = (cmd, args, cwd) => new Promise((res, rej) => execFile(cmd, args, { cwd: cwd || __dirname, timeout: 90000, maxBuffer: 10 * 1024 * 1024 },
   (e, so, se) => e ? rej(new Error(String(se || e.message).trim().slice(0, 300))) : res(String(so))));
@@ -40,7 +41,7 @@ async function exportFromPage(page) {
 
 async function restoreToPage(page, data) {
   return page.evaluate(async (d) => {
-    localStorage.clear();
+    if (!d.keepLocal) localStorage.clear();            // keepLocal: file ekspor game tanpa data server -> pengaturan server (admin, aturan, dll.) dipertahankan
     for (const k in (d.local || {})) localStorage.setItem(k, d.local[k]);
     const open = () => new Promise((resolve, reject) => {
       const q = indexedDB.open('_C2SaveStates');
@@ -83,7 +84,13 @@ function loadBackup(nameOrPath) {
   if (!NAME_RE.test(n)) throw new Error('nama cadangan tidak valid');
   const file = path.join(DIR, n);
   if (!fs.existsSync(file)) throw new Error('cadangan tidak ditemukan: ' + n);
-  const d = JSON.parse(zlib.gunzipSync(fs.readFileSync(file)).toString());
+  let buf = fs.readFileSync(file);
+  if (!(buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b)) { /* bukan gzip: berkas JSON biasa yang hanya diberi akhiran .gz */ }
+  else buf = zlib.gunzipSync(buf);
+  let d; try { d = JSON.parse(buf.toString()); } catch (e) { throw new Error('isi cadangan bukan JSON/gzip yang benar'); }
+  // file ekspor game ("mdz-world-backup"): ubah ke format cadangan server
+  if (d && d.format === 'mdz-world-backup' && d.save && typeof d.save.data === 'string')
+    d = { v: 1, at: Date.parse(d.exportedAt) || Date.now(), saves: [{ slot: HOST_SLOT, data: d.save.data }], local: {}, keepLocal: true };
   if (!d || d.v !== 1 || !Array.isArray(d.saves) || typeof d.local !== 'object') throw new Error('isi cadangan tidak valid');
   return d;
 }
@@ -100,7 +107,7 @@ async function gitPush(message) {
   await run('git', ['add', '-A', '--', rel], root);
   const st = await run('git', ['status', '--porcelain', '--', rel], root);
   if (!st.trim()) return { pushed: false, note: 'tidak ada perubahan' };
-  const ID = ['-c', 'user.name=mdz-server', '-c', 'user.email=mdz-server@users.noreply.github.com'];      // rebase juga butuh identitas
+  const ID = ['-c', 'user.name=mdz-server', '-c', 'user.email=mdz-server@users.noreply.github.com', '-c', 'commit.gpgsign=false'];      // rebase juga butuh identitas; gpgsign=false: Codespaces menolak tanda tangan dengan identitas ini ("Author is invalid")
   await run('git', [...ID, 'commit', '-m', message, '--', rel], root);
   try { await run('git', [...ID, 'pull', '--rebase', '--autostash'], root); }
   catch (e) {                                       // rebase gagal: batalkan, lalu coba gabung biasa
