@@ -24,7 +24,7 @@ const RULE_DEFS = [
   ['mp_bk_every','Bunker: menit di antara pembukaan','n',5,600], ['mp_bk_open','Bunker: menit terbuka','n',1,60], ['mp_bk_gas','Bunker: menit gas saat ditutup','n',0,10],
   ['mp_ferry_wait','Perjalanan pulau: menit sebelum perahu berangkat','n',0,30],
   ['perk_keepinv','Simpan inventaris','b'], ['mp_team_style_admin','Hanya admin yang mengganti warna tim dan tag klan','b'],
-  ['mp_npc_budget','Anggaran NPC per area','n',10,200], ['mp_vehicle_budget','Batas kendaraan (0 = tanpa batas)','n',0,200],
+  ['mp_npc_budget','Anggaran NPC per area','n',10,1000], ['mp_vehicle_budget','Batas kendaraan (0 = tanpa batas)','n',0,200],
   ['mp_bring_own','Pendatang baru membawa penyintas mode pemain tunggal','b'], ['mp_no_return_boat','Pulau radiasi: tanpa perahu kembali','b'],
   ['mp_no_raid','Penyerbuan mati (C-4, molotov, rebut tiang bendera)','b'],
   ['mp_item_life','Barang di tanah: menit sebelum menghilang (0 = tidak pernah)','n',0,1440],
@@ -110,6 +110,92 @@ function createHub(opts = {}) {
     saveJsonSoon(HIST_FILE, history);
   }
   function histLeave(p) { const e = p.uid && history[p.uid]; if (!e) return; const now = Date.now(); e.last = now; if (p.sessionStart) e.secs += Math.round((now - p.sessionStart) / 1000); saveJsonSoon(HIST_FILE, history); }
+
+  // ---- event buatan admin (tab "Event"): admin menyusun sendiri aturan, cuaca, PvP, bunker, pengumuman; disimpan di file ----
+  // bentuk: { id, name, min, rules: [{key, value}], weather: ''|cerah|hujan|badai, pvp: ''|'1'|'0', bunker: ''|open|close, natal, halloween, say, endSay }
+  const TW_FILE = path.join(DATA_DIR, 'hub-tweaks.json');
+  function twClean(o) {                                      // jumlah NPC per jenis (0 = tanpa batas jenis) dan persen drop (0-100)
+    o = o || {}; const n = (v, lo, hi) => { v = Math.round(Number(v)); return isFinite(v) ? Math.max(lo, Math.min(hi, v)) : null; };
+    const out = { max: {}, drop: {} };
+    ['zombie', 'survivor', 'bandit'].forEach(k => { const v = n(o.max && o.max[k], 0, 5000); out.max[k] = v === null ? 0 : v; });
+    ['survivor', 'army', 'bandit'].forEach(k => { const v = n(o.drop && o.drop[k], 0, 100); out.drop[k] = v === null ? 100 : v; });
+    const id = v => { v = Math.round(Number(v)); return v >= 1 && v <= 99999 ? v : null; }, q = v => Math.max(1, Math.min(100, Math.round(Number(v)) || 1));
+    out.trade = (Array.isArray(o.trade) ? o.trade : []).slice(0, 20).map(t => { const g = t && t.give || {}, r = t && t.get || {}; return id(g.id) && id(r.id) ? { give: { id: id(g.id), qty: q(g.qty) }, get: { id: id(r.id), qty: q(r.qty) } } : null; }).filter(Boolean);
+    return out;
+  }
+  let tweaks = twClean(loadJson(TW_FILE, {}));
+  const AN_FILE = path.join(DATA_DIR, 'hub-announce.json');          // pengumuman berkala: { on, min, msgs[] }
+  function anClean(o) { o = o || {}; const m = Math.round(Number(o.min)); return { on: !!o.on, min: isFinite(m) ? Math.max(1, Math.min(240, m)) : 15, msgs: (Array.isArray(o.msgs) ? o.msgs : []).map(x => String(x || '').trim().slice(0, 200)).filter(Boolean).slice(0, 20) }; }
+  let ann = anClean(loadJson(AN_FILE, {})), annNext = 0, annI = 0;
+  const annTimer = setInterval(() => {
+    if (!ann.on || !ann.msgs.length || !host) return;
+    const t = Date.now(); if (!annNext) annNext = t + ann.min * 60000; if (t < annNext) return;
+    annNext = t + ann.min * 60000; sendAc('say', { text: ann.msgs[annI++ % ann.msgs.length] });
+  }, 10000); if (annTimer.unref) annTimer.unref();
+  const EV_FILE = path.join(DATA_DIR, 'hub-events.json');
+  let events = loadJson(EV_FILE, []); if (!Array.isArray(events)) events = [];
+  const evActive = {};                                      // id -> { at, until, undo, timer }
+  function evClean(o) {                                     // validasi masukan dari panel; lempar Error bila salah
+    if (!o || typeof o !== 'object') throw new Error('data event rusak');
+    const name = String(o.name || '').trim().slice(0, 40); if (!name) throw new Error('isi nama event');
+    const rules = [];
+    for (const r of (Array.isArray(o.rules) ? o.rules : []).slice(0, 40)) {
+      const d = RULE_DEFS.find(x => x[0] === (r && r.key)); if (!d) throw new Error('aturan tidak dikenal: ' + (r && r.key));
+      if (rules.some(x => x.key === d[0])) continue;
+      if (d[2] === 'l') {
+        const ids = [...new Set(String(r.value || '').split(',').map(x => x.trim()).filter(Boolean))];
+        if (ids.some(x => !NPC_OFF_OPTS.some(q => q[0] === x))) throw new Error('kategori NPC tidak dikenal');
+        rules.push({ key: d[0], value: ids.join(',') }); continue;
+      }
+      const v = Number(r.value); if (r.value === '' || r.value === null || !isFinite(v)) throw new Error('nilai aturan "' + d[1] + '" harus angka');
+      if (d[2] === 'b' && v !== 0 && v !== 1) throw new Error('aturan "' + d[1] + '" hanya 0 atau 1');
+      if (d[2] === 'n' && (v < d[3] || v > d[4])) throw new Error('aturan "' + d[1] + '" harus ' + d[3] + '-' + d[4]);
+      rules.push({ key: d[0], value: v });
+    }
+    const weather = o.weather ? String(o.weather) : ''; if (weather && !WX[weather]) throw new Error('cuaca tidak dikenal');
+    const pvp = o.pvp === '1' || o.pvp === 1 || o.pvp === true ? '1' : o.pvp === '0' || o.pvp === 0 || o.pvp === false ? '0' : '';
+    const bunker = o.bunker === 'open' || o.bunker === 'close' ? o.bunker : '';
+    return { id: String(o.id || ''), name, min: Math.max(0, Math.min(1440, Math.round(Number(o.min)) || 0)), rules, weather, pvp, bunker,
+      natal: !!o.natal, halloween: !!o.halloween, say: String(o.say || '').slice(0, 200), endSay: String(o.endSay || '').slice(0, 200) };
+  }
+  function evBrief(e) {
+    const p = [];
+    if (e.rules.length) p.push(e.rules.length + ' aturan'); if (e.weather) p.push('cuaca ' + e.weather); if (e.pvp !== '') p.push('PvP ' + (e.pvp === '1' ? 'nyala' : 'mati'));
+    if (e.bunker) p.push('bunker ' + (e.bunker === 'open' ? 'dibuka' : 'ditutup')); if (e.natal) p.push('Natal'); if (e.halloween) p.push('Halloween');
+    return p.join(' · ') || 'hanya pengumuman';
+  }
+  async function evStart(ev) {
+    if (!host) throw new Error('host offline');
+    if (evActive[ev.id]) throw new Error('event sudah berjalan');
+    if (ev.weather && !api.weatherFn) throw new Error('cuaca butuh start.js terbaru');
+    const vars = {}; if (ev.natal) vars.dlc_1 = 1; if (ev.halloween) vars.dlc_2 = 1;
+    if (Object.keys(vars).length && !api.gameVarsFn) throw new Error('Natal / Halloween butuh start.js terbaru');
+    const undo = {};
+    if (ev.rules.length) { undo.rules = {}; ev.rules.forEach(r => { const p = rulesNow[r.key]; undo.rules[r.key] = p === undefined ? '' : p; sendAc('rule', { key: r.key, value: r.value }); }); }
+    if (ev.pvp !== '') { undo.pvp = hostState && hostState.pvp !== undefined ? !!hostState.pvp : true; sendAc('pvp', { on: ev.pvp === '1' }); }
+    if (ev.bunker) { undo.bunker = ev.bunker === 'open' ? 'close' : 'open'; sendAc('bunker', { act: ev.bunker }); }
+    if (ev.weather) { await api.weatherFn(WX[ev.weather], true, false); undo.weather = true; }
+    if (Object.keys(vars).length) { const r = await api.gameVarsFn(vars); undo.vars = r && r.prev ? r.prev : null; }
+    if (ev.say) sendAc('say', { text: ev.say });
+    const now = Date.now(), e = evActive[ev.id] = { at: now, until: ev.min ? now + ev.min * 60000 : 0, undo, timer: null };
+    if (ev.min) e.timer = setTimeout(() => { evStop(ev.id).catch(x => log('event ' + ev.id + ' gagal dihentikan: ' + (x && x.message || x))); }, ev.min * 60000);
+    log(`admin: event "${ev.name}" dimulai` + (ev.min ? ` (${ev.min} menit)` : ' (sampai dihentikan)'));
+  }
+  async function evStop(id) {
+    const ev = events.find(x => x.id === id) || { name: id, endSay: '' }, e = evActive[id];
+    if (!e) throw new Error('event tidak sedang berjalan');
+    clearTimeout(e.timer); delete evActive[id];
+    if (host) {
+      const u = e.undo;
+      if (u.rules) for (const k in u.rules) sendAc('rule', { key: k, value: u.rules[k] });
+      if (u.pvp !== undefined) sendAc('pvp', { on: !!u.pvp });
+      if (u.bunker) sendAc('bunker', { act: u.bunker });
+      if (u.weather && api.weatherFn) { try { await api.weatherFn(null, false, true); } catch (x) {} }
+      if (u.vars && api.gameVarsFn) { try { await api.gameVarsFn(u.vars); } catch (x) {} }
+      if (ev.endSay) sendAc('say', { text: ev.endSay });
+    }
+    log(`admin: event "${ev.name}" dihentikan`);
+  }
 
   // ---- jadwal aksi otomatis ----
   const SCHED_FILE = path.join(DATA_DIR, 'hub-schedule.json'); const sched = Object.assign({ tz: 7, tasks: [] }, loadJson(SCHED_FILE, {}));
@@ -609,6 +695,37 @@ load();setInterval(load,5000);
       }
       if (url.pathname === '/admin/presetdel') { const n = String(url.searchParams.get('name') || ''); if (BUILTIN[n]) return res.end('{"ok":false,"error":"paket contoh tidak bisa dihapus"}'); delete presets[n]; saveJsonSoon(PRESET_FILE, presets); return res.end('{"ok":true}'); }
       if (url.pathname === '/admin/giftdel') { const i = Number(url.searchParams.get('i')); if (i >= 0 && i < gifts.length) { gifts.splice(i, 1); saveGifts(); } return res.end('{"ok":true}'); }
+      if (url.pathname === '/admin/announce') return res.end(JSON.stringify({ ok: true, ann }));
+      if (url.pathname === '/admin/announceset') {
+        let o; try { o = JSON.parse(url.searchParams.get('a') || '{}'); } catch (e) { return res.end('{"ok":false,"error":"data rusak"}'); }
+        ann = anClean(o); annNext = 0; saveJsonSoon(AN_FILE, ann); log('admin: pengumuman berkala ' + (ann.on ? 'aktif tiap ' + ann.min + ' menit' : 'mati')); return res.end('{"ok":true}');
+      }
+      if (url.pathname === '/admin/tweaks') return res.end(JSON.stringify({ ok: true, tweaks, online: !!host }));
+      if (url.pathname === '/admin/tweakset') {
+        let o; try { o = JSON.parse(url.searchParams.get('t') || '{}'); } catch (e) { return res.end('{"ok":false,"error":"data rusak"}'); }
+        if (!api.tweaksFn) return res.end('{"ok":false,"error":"butuh start.js terbaru"}');
+        const t = twClean(o);
+        return api.tweaksFn(t).then(() => { tweaks = t; saveJsonSoon(TW_FILE, tweaks); log('admin: pengaturan NPC/drop ' + JSON.stringify(t)); res.end('{"ok":true}'); }).catch(e => res.end(JSON.stringify({ ok: false, error: e.message })));
+      }
+      if (url.pathname === '/admin/events') return res.end(JSON.stringify({ ok: true, online: !!host, events: events.map(ev => { const a = evActive[ev.id]; return Object.assign({}, ev, { brief: evBrief(ev), active: !!a, left: a && a.until ? Math.max(0, Math.round((a.until - Date.now()) / 1000)) : 0, timed: !!(a && a.until) }); }) }));
+      if (url.pathname === '/admin/eventput') {         // buat / ubah event (e = JSON)
+        let o; try { o = JSON.parse(url.searchParams.get('e') || '{}'); } catch (e) { return res.end('{"ok":false,"error":"data rusak"}'); }
+        let ev; try { ev = evClean(o); } catch (e) { return res.end(JSON.stringify({ ok: false, error: e.message })); }
+        const i = ev.id ? events.findIndex(x => x.id === ev.id) : -1;
+        if (i >= 0) events[i] = ev; else { if (events.length >= 30) return res.end('{"ok":false,"error":"maksimal 30 event"}'); ev.id = 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); events.push(ev); }
+        saveJsonSoon(EV_FILE, events); log(`admin: event "${ev.name}" disimpan`); return res.end(JSON.stringify({ ok: true, id: ev.id }));
+      }
+      if (url.pathname === '/admin/eventdel') {
+        const id = String(url.searchParams.get('id') || ''); if (evActive[id]) return res.end('{"ok":false,"error":"hentikan event dulu"}');
+        events = events.filter(x => x.id !== id); saveJsonSoon(EV_FILE, events); return res.end('{"ok":true}');
+      }
+      if (url.pathname === '/admin/eventstart' || url.pathname === '/admin/eventstop') {
+        const ev = events.find(x => x.id === url.searchParams.get('id'));
+        if (!ev && url.pathname === '/admin/eventstart') return res.end('{"ok":false,"error":"event tidak ditemukan"}');
+        const job = url.pathname === '/admin/eventstart' ? evStart(ev) : evStop(String(url.searchParams.get('id') || ''));
+        Promise.resolve(job).then(() => res.end('{"ok":true}')).catch(e => res.end(JSON.stringify({ ok: false, error: String(e && e.message || e).slice(0, 200) })));
+        return;
+      }
       if (url.pathname === '/admin/rulesdata') return res.end(JSON.stringify({ online: !!host, values: rulesNow, defs: RULE_DEFS.map(d => ({ k: d[0], label: d[1], type: d[2], min: d[3], max: d[4], opts: d[2] === 'l' ? NPC_OFF_OPTS.map(o => ({ id: o[0], label: o[1] })) : undefined })) }));
       if (url.pathname === '/admin/setrule') {
         const def = RULE_DEFS.find(d => d[0] === url.searchParams.get('k')); const v = url.searchParams.get('v');
@@ -677,7 +794,7 @@ load();setInterval(load,5000);
   // buang koneksi mati (proxy Railway bisa memutus koneksi diam)
   const hb = setInterval(() => wss.clients.forEach(ws => { if (!ws.isAlive) return ws.terminate(); ws.isAlive = false; try { ws.ping(); } catch (e) {} }), 25000);
   server.on('close', () => { clearInterval(hb); clearInterval(flushT); });
-  const api = { server, wss, restartHostFn: null, schedTick, roomNow: () => (host && room ? roomInfo() : null), control: null, weatherFn: null, vehicleFn: null, difficultyFn: null, onPlayers: null, forceSave: null, sendSave: () => sendAc('save', {}), state: () => ({ host: !!host, peers: peers.size, queue: queue.length }) };
+  const api = { server, wss, restartHostFn: null, schedTick, roomNow: () => (host && room ? roomInfo() : null), control: null, weatherFn: null, gameVarsFn: null, tweaksFn: null, getTweaks: () => tweaks, sendAc: (c, a) => sendAc(c, a), itemSpawn, vehicleFn: null, difficultyFn: null, onPlayers: null, forceSave: null, sendSave: () => sendAc('save', {}), state: () => ({ host: !!host, peers: peers.size, queue: queue.length }) };
   return api;
 }
 

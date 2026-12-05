@@ -10,7 +10,7 @@ const env = process.env;
 const PORT = Number(env.PORT) || 7777;
 const DATA_DIR = env.DATA_DIR || '/data';          // pasang Railway Volume di /data supaya dunia tersimpan
 const cfg = {
-  name: env.SERVER_NAME || 'MiniDayZ+ Reimagined 2.3.9-mp27c4',
+  name: env.SERVER_NAME || 'MiniDayZ+ Reimagined 2.3.9-mp27c4 Indonesia Server',
   pw: env.SERVER_PASSWORD || '',
   max: Number(env.MAX_PLAYERS) || 40,
   pvp: env.PVP === '0' ? 0 : 1,
@@ -117,6 +117,83 @@ function pageThrottleSave(a) {
 }
 // SAVE_FN_END
 
+// GAMEVARS_FN_START  (dijalankan di dalam halaman game host)
+// Mengisi variabel event game (hanya daftar putih dlc_1 = Natal, dlc_2 = Halloween). Mengembalikan nilai sebelumnya supaya event bisa dikembalikan.
+const GAMEVARS_OK = ['dlc_1', 'dlc_2'];
+function pageGameVars(a) {
+  const rt = window.cr_getC2Runtime && window.cr_getC2Runtime();
+  if (!rt || !rt.tD) return { ok: false, error: 'game belum siap' };
+  const g = n => rt.tD.find(x => x && x.name === n), prev = {}; let set = 0;
+  for (const k in a.vars) { const v = g(k); if (a.allowed.indexOf(k) < 0) continue; if (v) { prev[k] = v.data; v.data = a.vars[k]; set++; } }
+  return { ok: set > 0, set, prev };
+}
+// GAMEVARS_FN_END
+
+// TWEAK_FN_START  (dijalankan di dalam halaman game host; membungkus mdzBudgetSkip milik game, tanpa mengubah data.js / c2runtime.js)
+// tw = { max:{zombie,survivor,bandit} (0 = tanpa batas jenis), drop:{survivor,army,bandit} (% 0-100 peluang barang jatuh) }
+function pageTweaks(tw) {
+  window.__mdzTweaks = tw;
+  if (window.__mdzTwInst) return { ok: true, installed: true };
+  const o = window.mdzBudgetSkip;
+  if (typeof o !== 'function') return { ok: false, error: 'fungsi game belum siap' };
+  const cnt = (rt, cat) => {
+    try {
+      if (cat === 'zombie') { const f = rt.S[1062]; let n = 0; if (f && f.fg) for (const t of f.fg) n += t.q.length; return n; }
+      const t = rt.S.find(x => x && x.name === (cat === 'survivor' ? 't723' : 't831')); return t ? t.q.length : 0;
+    } catch (e) { return 0; }
+  };
+  const catAt = (rt, x, y) => {
+    for (const [id, c] of [[556, 'survivor'], [829, 'bandit'], [252, 'army']]) {
+      const t = rt.S[id]; if (!t || !t.q) continue;
+      for (const i of t.q) if (Math.abs(i.x - x) < 6 && Math.abs(i.y - y) < 6) return c;
+    }
+    return null;
+  };
+  const st = window.__mdzTwStat = { capSkip: 0, dropSkip: 0, dropPass: 0 };
+  window.mdzBudgetSkip = function (name, params, rt) {
+    try {
+      const T = window.__mdzTweaks;
+      if (T) {
+        const nm = String(name || '').toLowerCase();
+        if (nm === 'spawn_npc' && T.max) {
+          const k = Number(params && params[2]);
+          const cat = k === 2 ? 'survivor' : k === 29 ? 'bandit' : [13, 14, 15, 20, 21, 26, 27].indexOf(k) >= 0 ? null : 'zombie';
+          const cap = cat && Number(T.max[cat]) || 0;
+          if (cap > 0 && cnt(rt, cat) >= cap) { st.capSkip++; return true; }
+        } else if ((nm === 'spawn_drop' || nm === 'bot_drop') && T.drop) {
+          let pct = null;
+          if (nm === 'spawn_drop') { const c = catAt(rt, Number(params[1]), Number(params[2])); if (c && T.drop[c] !== undefined) pct = Number(T.drop[c]); }
+          else { const v = ['survivor', 'army', 'bandit'].map(c => T.drop[c]).filter(v => v !== undefined && v !== null).map(Number); if (v.length) pct = v.reduce((a, b) => a + b, 0) / v.length; }
+          if (pct !== null && pct < 100) { if (Math.random() * 100 >= pct) { st.dropSkip++; return true; } st.dropPass++; }
+        }
+      }
+    } catch (e) { }
+    return o.apply(this, arguments);
+  };
+  window.__mdzTwInst = 1; return { ok: true, installed: true };
+}
+// TWEAK_FN_END
+
+// TRADE_FN_START  (halaman game host: baca chat, minta isi tas pemain lewat aksi admin "inv", ambil lewat "invrm")
+function pageTradeInit() {
+  const n = window.MDZNet && window.MDZNet.inst; if (!n || !n.adminExec) return { ok: false };
+  if (!window.__mdzTrInst) {
+    window.__mdzInvCap = {};
+    const o = n.invGot; n.invGot = function (peer, to, inv) { if (to === 'srv') window.__mdzInvCap[peer] = { t: Date.now(), inv }; return o.apply(this, arguments); };
+    window.__mdzTrInst = 1;
+  }
+  return { ok: true, serial: n.chatSerial || 0 };
+}
+function pageChatNew(since) {
+  const n = window.MDZNet.inst, s = n.chatSerial || 0, k = Math.min(s - since, n.chat.length);
+  return { serial: s, lines: k > 0 ? n.chat.slice(-k).map(c => ({ id: c.id, name: c.name, text: c.text })) : [] };
+}
+function pageInvAsk(peer) { const n = window.MDZNet.inst; delete window.__mdzInvCap[peer]; n.adminExec('inv', { peer }, 'srv'); return true; }
+function pageInvRead(peer) { const c = window.__mdzInvCap[peer]; return c ? c.inv : null; }
+function pageAdmin(a) { const n = window.MDZNet.inst; return n.adminExec(a.cmd, a.args, 'srv'); }
+function pageSay(a) { const n = window.MDZNet.inst; try { n.serverLine(a.peer, a.text); } catch (e) {} return true; }
+// TRADE_FN_END
+
 // VEHICLE_FN_START  (dijalankan di dalam halaman game host; pola sama dengan moveMe / trunkPin milik game)
 function pageFindTeleportVehicle(a) {
   const rt = window.cr_getC2Runtime && window.cr_getC2Runtime();
@@ -209,6 +286,68 @@ hub.weatherFn = async (vars, lock, free) => {
   if (vars) console.log('cuaca diubah:', JSON.stringify(vars), lock ? '(dikunci)' : '');
   return r;
 };
+hub.gameVarsFn = async (vars) => {
+  if (!cur) throw new Error('game host belum siap');
+  const r = await cur.page.evaluate(pageGameVars, { vars, allowed: GAMEVARS_OK });
+  if (!r.ok) throw new Error(r.error || 'variabel event tidak ditemukan di game');
+  console.log('variabel event diubah:', JSON.stringify(vars));
+  return r;
+};
+hub.tweaksFn = async (tw) => {
+  curTweaks = tw;
+  if (!cur) return { ok: true, later: true };
+  const r = await cur.page.evaluate(pageTweaks, tw);
+  if (!r.ok) throw new Error(r.error);
+  return r;
+};
+
+// ---- /tukar: tukar barang dengan hub (tabel tukar diatur di panel, tab Event) ----
+let trSerial = null; const trBusy = {};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function invCells(inv, id) {                       // sel tas yang berisi barang id: [{uid, cell, n}]
+  const out = []; if (!inv || !inv.boxes) return out;
+  for (const b of inv.boxes) (b.cells || []).forEach((c, j) => { if (c && Number(c[0]) === id) out.push({ uid: b.uid, cell: j, n: Math.max(1, Number(c[1]) || 1) }); });
+  return out;
+}
+async function readInv(page, peer) {
+  await page.evaluate(pageInvAsk, peer);
+  for (let i = 0; i < 16; i++) { await sleep(250); const v = await page.evaluate(pageInvRead, peer); if (v) return v; }
+  return null;
+}
+async function doTrade(page, peer, t) {
+  const say = text => page.evaluate(pageSay, { peer, text });
+  const inv = await readInv(page, peer);
+  if (!inv || inv.none) return say('Tukar gagal: tas tidak terbaca, coba lagi.');
+  const cells = invCells(inv, t.give.id); let total = 0; cells.forEach(c => total += c.n);
+  if (total < t.give.qty) return say('Barang tidak cukup (butuh ' + t.give.qty + ', ada ' + total + ').');
+  let need = t.give.qty; const take = [];
+  for (const c of cells) { if (need <= 0) break; take.push(c); need -= c.n; }
+  const excess = -need;
+  for (const c of take) { await page.evaluate(pageAdmin, { cmd: 'invrm', args: { peer, k: 'cell', uid: c.uid, cell: c.cell } }); await sleep(300); }
+  const chk = await readInv(page, peer);
+  if (invCells(chk, t.give.id).length > cells.length - take.length) return say('Tukar dibatalkan: barang tidak bisa diambil.');
+  const give = (id, qty) => { const ia = hub.itemSpawn(id, qty, 100, 0, peer); if (ia) hub.sendAc('item', ia); return !!ia; };
+  if (!give(t.get.id, t.get.qty)) { if (excess + t.give.qty > 0) give(t.give.id, t.give.qty + excess); return say('Tukar gagal: barang tujuan tidak bisa diberikan, barangmu dikembalikan.'); }
+  if (excess > 0) give(t.give.id, excess);
+  console.log(`tukar ${peer}: ${t.give.qty}x #${t.give.id} -> ${t.get.qty}x #${t.get.id}`);
+  return say('Tukar berhasil.');
+}
+setInterval(async () => {
+  try {
+    if (!cur || !hub.getTweaks) return;
+    const tbl = (hub.getTweaks() || {}).trade || []; if (!tbl.length) return;
+    if (trSerial === null) { const r = await cur.page.evaluate(pageTradeInit); if (!r.ok) return; trSerial = r.serial; return; }
+    const r = await cur.page.evaluate(pageChatNew, trSerial); trSerial = r.serial;
+    for (const l of r.lines) {
+      const m = /^\/(tukar|trade)\s*(\d*)\s*$/i.exec(String(l.text || '').trim()); if (!m) continue;
+      const peer = String(l.id), say = text => cur.page.evaluate(pageSay, { peer, text });
+      if (!m[2]) { await say('Daftar tukar: ' + tbl.map((t, i) => (i + 1) + ') ' + t.give.qty + 'x#' + t.give.id + ' -> ' + t.get.qty + 'x#' + t.get.id).join(' | ') + '. Ketik /tukar NOMOR'); continue; }
+      const t = tbl[Number(m[2]) - 1]; if (!t) { await say('Nomor tukar tidak ada.'); continue; }
+      if (trBusy[peer]) continue; trBusy[peer] = 1;
+      doTrade(cur.page, peer, t).catch(e => console.log('tukar error:', e.message)).finally(() => setTimeout(() => { delete trBusy[peer]; }, 3000));
+    }
+  } catch (e) { trSerial = null; }
+}, 1200);
 hub.vehicleFn = async (code, x, y) => {
   if (!cur) throw new Error('game host belum siap');
   const r = await cur.page.evaluate(pageFindTeleportVehicle, { type: code, x, y });
@@ -219,6 +358,7 @@ hub.vehicleFn = async (code, x, y) => {
 
 // ---- cadangan dunia (backup.js): ekspor data game host, simpan di backups/, push ke GitHub, dan pulihkan ----
 let B = null; try { B = require('./backup'); } catch (e) { console.log('backup.js tidak ada: fitur cadangan nonaktif'); }
+let curTweaks = null;           // pengaturan NPC / drop dari hub, dipasang lagi tiap game host dimulai
 let cur = null;                 // { ctx, page } game host yang sedang berjalan
 let pendingRestore = null;      // data cadangan yang akan ditulis sebelum game dimuat
 const control = B ? {
@@ -312,6 +452,10 @@ async function launch() {
     page.on('pageerror', e => console.log('[pageerror]', String(e.message || e).slice(0, 200)));
     page.on('crash', () => { console.log('halaman crash', readMem()); ctx.close().catch(() => {}); });
     ctx.on('close', () => { if (cur && cur.ctx === ctx) cur = null; restart('browser tertutup'); });
+    if (curTweaks || hub.getTweaks) {
+      const tick = setInterval(async () => { try { const tw = curTweaks || (hub.getTweaks && hub.getTweaks()); if (tw && (await page.evaluate(pageTweaks, tw)).installed) clearInterval(tick); } catch (e) {} }, 3000);
+      ctx.on('close', () => clearInterval(tick));
+    }
     await page.goto(url);
     const repT = setInterval(async () => {
       if (!cur || cur.page !== page) return clearInterval(repT);

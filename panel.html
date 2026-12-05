@@ -21,9 +21,9 @@ const act=(c,a)=>api('act?c='+c+'&a='+encodeURIComponent(JSON.stringify(a||{})))
 const h=(t,p,...c)=>{const e=document.createElement(t);for(const k in(p||{})){const v=p[k];if(k.slice(0,2)==='on')e[k]=v;else if(k==='class')e.className=v;else if(v!==false&&v!=null)e.setAttribute(k,v===true?'':v);}
 c.flat(9).forEach(x=>{if(x!=null&&x!==false)e.append(x.nodeType?x:String(x));});return e;};
 const b=(t,f,cls)=>h('button',{onclick:f,class:cls||''},t);
-let S=null,ITEMS=[],RD=[],LOGS=[],BK=null,HI=[],SCH=null,PR=[];
-const U={hq:'',sd:null,pn:'',isl:{labels:{},current:null},wx:null,wxLock:false,diffNow:'?',vt:'',vtAdm:'',car:'1',carm:'',carAdm:'',tpPeer:'',tpX:'',tpY:'',tpDest:'',tpAdm:'',nbC:'',nbR:'',nbP:'',bkLabel:'',annDraft:null,nk:'1',nn:'1',na:'',nbv:'',vbv:'',tab:'pemain',q:'',cat:'all',sel:null,qty:'1',st:'',cond:'100',tgt:'',hour:'12',say:''};
-const TABS=[['pemain','Pemain'],['barang','Barang & kit'],['dunia','Dunia'],['spawn','Spawn'],['alat','Alat'],['cadangan','Cadangan'],['riwayat','Riwayat'],['jadwal','Jadwal'],['paket','Paket'],['aturan','Aturan'],['aman','Keamanan'],['log','Log']];
+let S=null,ITEMS=[],RD=[],LOGS=[],BK=null,HI=[],SCH=null,PR=[],EV=null;
+const U={hq:'',sd:null,pn:'',isl:{labels:{},current:null},wx:null,wxLock:false,diffNow:'?',vt:'',vtAdm:'',car:'1',carm:'',carAdm:'',tpPeer:'',tpX:'',tpY:'',tpDest:'',tpAdm:'',nbC:'',nbR:'',nbP:'',bkLabel:'',annDraft:null,nk:'1',nn:'1',na:'',nbv:'',vbv:'',tab:'pemain',evD:null,evAdd:'',evAddV:'',q:'',cat:'all',sel:null,qty:'1',st:'',cond:'100',tgt:'',hour:'12',say:''};
+const TABS=[['status','Ringkasan'],['pemain','Pemain'],['barang','Barang & kit'],['dunia','Dunia'],['spawn','Spawn'],['alat','Alat'],['cadangan','Cadangan'],['event','Event'],['riwayat','Riwayat'],['jadwal','Jadwal'],['paket','Paket'],['aturan','Aturan'],['aman','Keamanan'],['log','Log']];
 const nm=id=>{const x=ITEMS.find(i=>i[0]===id);return x?x[1]:'#'+id;};
 const ACTN={notify:'beri tahu admin',kick:'kick',ban:'ban',banip:'ban + IP','allowed (admin)':'diizinkan (admin)',logged:'dicatat'};
 const typing=()=>{const a=document.activeElement;return a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)&&app.contains(a);};
@@ -31,7 +31,7 @@ const bind=(id,k,type,ph)=>h('input',{id,type:type||'text',value:U[k],placeholde
 
 async function load(){
   try{S=await api('state');if(!ITEMS.length)ITEMS=(await api('items')).items||[];if(!RD.length)RD=(await api('rulesdata')).defs||[];
-    if(U.tab==='log')LOGS=(await api('logdata')).lines||[];if(U.tab==='cadangan')BK=await api('backups');if(U.tab==='riwayat')HI=(await api('history')).rows||[];if(U.tab==='jadwal')SCH=await api('schedule');if(U.tab==='paket')PR=(await api('presets')).presets||[];if(U.tab==='dunia'){const d=await api('difficulty');U.diffNow=d.ok?d.level:'?';const w=await api('weather');U.wx=w.ok?w:null;const il=await api('islands');if(il.ok)U.isl=il;}}catch(e){S=null;}
+    if(U.tab==='log')LOGS=(await api('logdata')).lines||[];if(U.tab==='cadangan')BK=await api('backups');if(U.tab==='event'){EV=await api('events');const aj=await api('announce');if(aj.ok&&aj.ann&&!U.an)U.an=JSON.parse(JSON.stringify(aj.ann));const tj=await api('tweaks');if(tj.ok&&tj.tweaks&&!U.tw)U.tw=JSON.parse(JSON.stringify(tj.tweaks));}if(U.tab==='riwayat')HI=(await api('history')).rows||[];if(U.tab==='jadwal')SCH=await api('schedule');if(U.tab==='paket')PR=(await api('presets')).presets||[];if(U.tab==='dunia'){const d=await api('difficulty');U.diffNow=d.ok?d.level:'?';const w=await api('weather');U.wx=w.ok?w:null;const il=await api('islands');if(il.ok)U.isl=il;}}catch(e){S=null;}
   if(!typing())draw();
 }
 function draw(){
@@ -39,8 +39,24 @@ function draw(){
   if(!S){app.replaceChildren('Gagal memuat (kunci salah atau server mati).');return;}
   ttl.textContent=S.name||'MiniDayZ Admin';
   sub.textContent=(S.online?'online':'host offline')+(S.fps!=null?' · '+S.fps+' fps':'')+(S.mem!=null?' · '+S.mem+' MB':'')+(S.world?' · hari '+S.world.day+' · '+Math.floor(S.world.time/60)+':'+('0'+Math.round(S.world.time%60)).slice(-2):'');
-  const f={pemain:pemain,barang:barang,dunia:dunia,spawn:spawn,alat:alat,cadangan:cadangan,riwayat:riwayat,jadwal:jadwal,paket:paket,aturan:aturan,aman:aman,log:log}[U.tab];
+  (U.hist=U.hist||[]).push({t:Date.now(),fps:S.fps,pl:(S.players||[]).filter(p=>p.id!=='h').length,mem:S.mem});if(U.hist.length>60)U.hist.shift();
+  const f={status:status,pemain:pemain,barang:barang,dunia:dunia,spawn:spawn,alat:alat,cadangan:cadangan,event:event,riwayat:riwayat,jadwal:jadwal,paket:paket,aturan:aturan,aman:aman,log:log}[U.tab];
   app.replaceChildren(f());
+}
+function status(){
+  const ps=(S.players||[]).filter(p=>p.id!=='h'),H=U.hist||[];
+  const top=ps.slice().sort((a,c)=>(c.pvpKills||0)-(a.pvpKills||0)).slice(0,5);
+  const avg=k=>{const v=H.map(x=>x[k]).filter(x=>x!=null);return v.length?Math.round(v.reduce((a,c)=>a+c,0)/v.length):'-';};
+  const row=(a,c)=>h('div',{},h('b',{},a+': '),String(c));
+  const ls=S.lastSave;
+  return h('div',{},h('h4',{},'Ringkasan server'),h('div',{class:'c'},
+    row('Status',S.online?'online':'host offline'),row('Nama',S.name||'-'),row('Pemain online',ps.length+(S.max?' / '+S.max:'')),
+    row('FPS host',(S.fps!=null?S.fps:'-')+' (rata-rata sesi panel: '+avg('fps')+')'),row('Memori',(S.mem!=null?S.mem+' MB':'-')+' (rata-rata: '+avg('mem')+')'),
+    S.world?row('Waktu dunia','hari '+S.world.day+', '+Math.floor(S.world.time/60)+':'+('0'+Math.round(S.world.time%60)).slice(-2)):null,
+    row('PvP',S.pvp===false?'mati':'aktif'),row('Simpan terakhir',ls?(typeof ls==='number'?new Date(ls).toLocaleString():JSON.stringify(ls)):'belum ada')),
+    h('h4',{},'Peringkat PvP (top 5)'),top.length&&top.some(p=>p.pvpKills||p.pvpDeaths)?top.map((p,i)=>h('div',{},(i+1)+'. ',h('b',{},p.name),' - bunuh '+(p.pvpKills||0)+' / mati '+(p.pvpDeaths||0))):h('small',{},'Belum ada data PvP.'),
+    h('h4',{},'Pemain online'),ps.length?h('div',{},ps.map(p=>p.name+(p.admin?' (admin)':'')).join(', ')):h('small',{},'Tidak ada.'),
+    h('p',{},h('small',{},'Rata-rata dihitung dari pembukaan panel ini (maks. 60 pembacaan), bukan riwayat server.')));
 }
 function pemain(){
   const ps=(S.players||[]);
@@ -117,14 +133,14 @@ function spawn(){
   const num=(k,lo,hi)=>{const v=Number(U[k]);if(!(v>=lo&&v<=hi)){alert('Isi angka '+lo+'-'+hi);return null;}return v;};
   return h('div',{},h('h4',{},'Jumlah NPC per area'),
     h('div',{},'Anggaran sekarang: ',h('b',{},nb),h('small',{},ru.mp_npc_budget===undefined?' (bawaan game: 30)':'')),
-    [30,60,100,150,200,500,1000,1500,2000].map(n=>b(String(n),()=>set('mp_npc_budget',n),n===nb?'on':'')),h('br'),
-    'angka lain (10-2000) ',h('input',{type:'number',min:10,max:2000,value:U.nbv,placeholder:String(nb),oninput:e=>{U.nbv=e.target.value;}}),
-    b('Simpan',()=>{const v=num('nbv',10,2000);if(v!==null)set('mp_npc_budget',v);}),b('Bawaan','g',()=>set('mp_npc_budget','')),
+    [30,60,100,200,400,700,1000].map(n=>b(String(n),()=>set('mp_npc_budget',n),n===nb?'on':'')),h('br'),
+    'angka lain (10-1000) ',h('input',{type:'number',min:10,max:1000,value:U.nbv,placeholder:String(nb),oninput:e=>{U.nbv=e.target.value;}}),
+    b('Simpan',()=>{const v=num('nbv',10,1000);if(v!==null)set('mp_npc_budget',v);}),b('Bawaan','g',()=>set('mp_npc_budget','')),
     h('p',{},h('small',{},'Ini batas NPC yang boleh aktif di sekitar satu titik (zombi, survivor, bandit, army dihitung bersama, tidak per jenis). Batas efektif = angka ini, ditambah 10 untuk tiap pemain tambahan di area itu, maksimal 3× angkanya. Angka lebih besar = lebih ramai tapi lebih berat bagi server (Codespace/Chromium). Naikkan bertahap dan pantau fps di bar atas.')),
     h('h4',{},'Batas kendaraan'),
     h('div',{},'Sekarang: ',h('b',{},vb||'tanpa batas')),
-    h('input',{type:'number',min:0,max:2000,value:U.vbv,placeholder:String(vb),oninput:e=>{U.vbv=e.target.value;}}),
-    b('Simpan',()=>{const v=num('vbv',0,2000);if(v!==null)set('mp_vehicle_budget',v);}),
+    h('input',{type:'number',min:0,max:200,value:U.vbv,placeholder:String(vb),oninput:e=>{U.vbv=e.target.value;}}),
+    b('Simpan',()=>{const v=num('vbv',0,200);if(v!==null)set('mp_vehicle_budget',v);}),
     h('p',{},h('small',{},'0 = tanpa batas. Kendaraan yang sudah ada tidak dihapus; hanya mencegah yang baru.')),
     h('h4',{},'Munculkan NPC (seperti panel admin di game)'),
     (()=>{const NK=[[1,'Zombie'],[3,'Fast zombie'],[9,'Army zombie'],[4,'Gunner zombie'],[6,'Screamer'],[22,'Army boss'],[23,'Fast boss'],[13,'Wolf'],[26,'Bear'],[14,'Deer'],[15,'Rabbit'],[21,'Chicken'],[27,'Pig']];
@@ -199,6 +215,67 @@ function cadangan(){
     bk.backups.length?bk.backups.map(x=>h('div',{class:'row'},h('span',{},x.name+' ',h('small',{},Math.round(x.size/1024)+' KB')),
       b('Muat',()=>{if(confirm('Muat '+x.name+'? Dunia sekarang diganti, server restart dan semua pemain terputus. Cadangan pengaman dibuat otomatis.'))api('restore?confirm=1&name='+encodeURIComponent(x.name)).then(j=>alert(j.ok?'Memulihkan... server restart sebentar.':j.error));},'r'))):h('small',{},'Belum ada.'),
     h('p',{},h('small',{},'Cadangan berisi data dunia dan data pemain (UID, IP pada daftar ban). Jangan simpan di repo publik.')));
+}
+
+function event(){
+  const L=(EV&&EV.events)||[],fmt=s=>s>=60?Math.floor(s/60)+' mnt '+(s%60)+' dtk':s+' dtk';
+  const run=(path,msg)=>api(path).then(j=>{if(!j.ok)alert(j.error||'gagal');else if(msg)alert(msg);load();});
+  const D=U.evD;
+  const newEv=()=>({id:'',name:'',min:0,rules:[],weather:'',pvp:'',bunker:'',natal:false,halloween:false,say:'',endSay:''});
+  const rdef=k=>RD.find(d=>d.k===k);
+  const list=h('div',{},h('h4',{},'Event saya ('+L.length+')'),
+    EV&&EV.online===false?h('div',{class:'e'},'Host offline: event belum bisa dijalankan.'):null,
+    L.length?L.map(e=>h('div',{class:'c'},h('b',{},e.name),e.active?h('small',{},e.timed?' - BERJALAN, sisa '+fmt(e.left):' - BERJALAN (sampai dihentikan)'):null,h('br'),
+      h('small',{},(e.min?e.min+' menit':'tanpa batas waktu')+' · '+(e.brief||'')),h('br'),
+      e.active?b('Hentikan',()=>run('eventstop?id='+e.id),'r'):b('Mulai',()=>{if(confirm('Mulai event "'+e.name+'" sekarang untuk semua pemain?'))run('eventstart?id='+e.id);}),
+      e.active?null:b('Ubah',()=>{U.evD=JSON.parse(JSON.stringify(e));draw();},'g'),
+      e.active?null:b('Hapus',()=>{if(confirm('Hapus event "'+e.name+'"?'))run('eventdel?id='+e.id);},'r'))):h('small',{},'Belum ada event. Buat di bawah.'));
+  const TW=U.tw||{max:{zombie:0,survivor:0,bandit:0},drop:{survivor:100,army:100,bandit:100},trade:[]};if(!TW.trade)TW.trade=[];
+  const twIn=(g,k,label,hi,hint)=>h('div',{},label+' ',h('input',{type:'number',min:0,max:hi,value:TW[g][k],style:'width:80px',oninput:e=>{TW[g][k]=Number(e.target.value)||0;U.tw=TW;}}),h('small',{},' '+hint));
+  const tweakBox=h('div',{class:'c'},h('h4',{},'NPC & drop (langsung berlaku)'),
+    h('small',{},'Jumlah maksimum NPC hidup di seluruh peta per jenis (0 = tanpa batas jenis; batas per area di tab Aturan tetap berlaku).'),
+    twIn('max','zombie','Zombie',5000,'maks'),twIn('max','survivor','Survivor',5000,'maks'),twIn('max','bandit','Bandit',5000,'maks'),
+    h('small',{},'Peluang NPC menjatuhkan barang saat mati (100 = seperti biasa, 30 = jauh lebih sulit).'),
+    twIn('drop','survivor','Survivor',100,'%'),twIn('drop','army','Army',100,'%'),twIn('drop','bandit','Bandit',100,'%'),
+    h('h4',{},'Tukar barang dengan survivor (pemain ketik /tukar di chat)'),
+    h('small',{},'Pemain mengetik /tukar untuk melihat daftar, lalu /tukar NOMOR. Barang diambil dari tas pemain, lalu barang tujuan diberikan. Isi nomor barang (ID); nama muncul di sebelahnya.'),
+    TW.trade.map((t,i)=>h('div',{},(i+1)+'. Beri ',h('input',{type:'number',min:1,value:t.give.qty,style:'width:50px',oninput:e=>{t.give.qty=Number(e.target.value)||1;U.tw=TW;}}),' x ID ',h('input',{type:'number',min:1,value:t.give.id,style:'width:70px',oninput:e=>{t.give.id=Number(e.target.value)||0;U.tw=TW;}}),h('small',{},' '+nm(t.give.id)),
+      ' → dapat ',h('input',{type:'number',min:1,value:t.get.qty,style:'width:50px',oninput:e=>{t.get.qty=Number(e.target.value)||1;U.tw=TW;}}),' x ID ',h('input',{type:'number',min:1,value:t.get.id,style:'width:70px',oninput:e=>{t.get.id=Number(e.target.value)||0;U.tw=TW;}}),h('small',{},' '+nm(t.get.id)),' ',
+      b('Hapus',()=>{TW.trade.splice(i,1);U.tw=TW;draw();},'r'))),
+    b('Tambah tukar',()=>{if(TW.trade.length<20){TW.trade.push({give:{id:1,qty:1},get:{id:1,qty:1}});U.tw=TW;draw();}},'g'),h('br'),
+    b('Terapkan',()=>api('tweakset?t='+encodeURIComponent(JSON.stringify(TW))).then(j=>{alert(j.ok?'Tersimpan dan diterapkan.':j.error);})));
+  const AN=U.an||{on:false,min:15,msgs:[]};
+  const annBox=h('div',{class:'c'},h('h4',{},'Pengumuman berkala'),
+    h('label',{},h('input',{type:'checkbox',checked:!!AN.on,onchange:e=>{AN.on=e.target.checked;U.an=AN;}}),' Aktif'),' tiap ',h('input',{type:'number',min:1,max:240,value:AN.min,style:'width:60px',oninput:e=>{AN.min=Number(e.target.value)||15;U.an=AN;}}),' menit (pesan dikirim bergiliran saat host online)',h('br'),
+    h('textarea',{rows:4,style:'width:95%',placeholder:'satu pesan per baris, mis. Aturan: dilarang cheat. Tukar barang: ketik /tukar',oninput:e=>{AN.msgs=e.target.value.split('\n');U.an=AN;}},AN.msgs.join('\n')),h('br'),
+    b('Simpan pengumuman',()=>api('announceset?a='+encodeURIComponent(JSON.stringify(AN))).then(j=>{alert(j.ok?'Tersimpan.':j.error);})));
+  let form;
+  if(!D){form=h('div',{},h('h4',{},'Buat event'),b('Event baru',()=>{U.evD=newEv();draw();}));}
+  else{
+    const defs=RD.filter(d=>!D.rules.some(r=>r.key===d.k));
+    form=h('div',{},h('h4',{},D.id?'Ubah event':'Event baru'),
+      'Nama ',h('input',{value:D.name,style:'width:60%',placeholder:'mis. Malam Zombie',oninput:e=>{D.name=e.target.value;}}),h('br'),
+      'Durasi (menit, 0 = sampai dihentikan) ',h('input',{type:'number',min:0,max:1440,value:D.min,oninput:e=>{D.min=Number(e.target.value)||0;}}),
+      h('h4',{},'Aturan dunia'),
+      D.rules.length?D.rules.map((r,i)=>{const d=rdef(r.key)||{label:r.key,type:'n'};
+        const inp=d.type==='b'?h('select',{onchange:e=>{r.value=Number(e.target.value);}},[['0','mati'],['1','nyala']].map(o=>h('option',{value:o[0],selected:String(r.value)===o[0]},o[1])))
+          :d.type==='l'?h('input',{value:r.value,style:'width:140px',placeholder:'bandit,army',oninput:e=>{r.value=e.target.value;}})
+          :h('input',{type:'number',step:'any',min:d.min,max:d.max,value:r.value,placeholder:d.min+'-'+d.max,oninput:e=>{r.value=e.target.value===''?'':Number(e.target.value);}});
+        return h('div',{class:'row'},h('span',{},d.label),h('span',{},inp,b('x',()=>{D.rules.splice(i,1);draw();},'g')));}):h('small',{},'Belum ada aturan (boleh kosong).'),
+      h('div',{style:'margin-top:6px'},h('select',{onchange:e=>{U.evAdd=e.target.value;}},h('option',{value:''},'pilih aturan untuk ditambah'),defs.map(d=>h('option',{value:d.k,selected:U.evAdd===d.k},d.label.slice(0,60)))),
+        b('Tambah aturan',()=>{const d=rdef(U.evAdd);if(!d)return alert('Pilih aturan dulu.');D.rules.push({key:d.k,value:d.type==='l'?'':d.type==='b'?1:(d.min!==undefined?d.min:0)});U.evAdd='';draw();})),
+      h('h4',{},'Lainnya'),
+      'Cuaca ',h('select',{onchange:e=>{D.weather=e.target.value;}},[['','tidak diubah'],['cerah','cerah'],['hujan','hujan'],['badai','badai / salju']].map(o=>h('option',{value:o[0],selected:D.weather===o[0]},o[1]))),' ',
+      'PvP ',h('select',{onchange:e=>{D.pvp=e.target.value;}},[['','tidak diubah'],['1','nyala'],['0','mati']].map(o=>h('option',{value:o[0],selected:D.pvp===o[0]},o[1]))),' ',
+      'Bunker ',h('select',{onchange:e=>{D.bunker=e.target.value;}},[['','tidak diubah'],['open','buka'],['close','tutup']].map(o=>h('option',{value:o[0],selected:D.bunker===o[0]},o[1]))),h('br'),
+      h('label',{},h('input',{type:'checkbox',checked:!!D.natal,onchange:e=>{D.natal=e.target.checked;}}),' Natal (percobaan) '),
+      h('label',{},h('input',{type:'checkbox',checked:!!D.halloween,onchange:e=>{D.halloween=e.target.checked;}}),' Halloween (percobaan)'),h('br'),
+      'Pengumuman saat mulai ',h('input',{value:D.say,style:'width:90%',oninput:e=>{D.say=e.target.value;}}),h('br'),
+      'Pengumuman saat selesai ',h('input',{value:D.endSay,style:'width:90%',oninput:e=>{D.endSay=e.target.value;}}),h('br'),
+      b('Simpan event',()=>{api('eventput?e='+encodeURIComponent(JSON.stringify(D))).then(j=>{if(!j.ok)alert(j.error||'gagal');else{U.evD=null;}load();});}),b('Batal',()=>{U.evD=null;draw();},'g'));
+  }
+  return h('div',{},tweakBox,annBox,h('h4',{},'Event'),list,form,
+    h('small',{},'Saat event dihentikan (atau waktunya habis), aturan, PvP, bunker, dan cuaca dikembalikan ke nilai sebelum event dimulai. Event berjalan hilang bila hub direstart, tapi aturan yang sudah terpasang tetap (kembalikan manual di tab Aturan). Natal / Halloween hanya mengisi variabel event game, efek penuhnya biasanya saat dunia baru dibuat.'));
 }
 
 function npcOff(d,ru){
